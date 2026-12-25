@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.TableView
@@ -97,6 +98,7 @@ fun StudioScreen(
     onAutoRotateChange: (Boolean) -> Unit,
     onExportCsvChange: (Boolean) -> Unit,
     onManualIdsChange: (String) -> Unit,
+    onPreview: () -> Unit,
     onStartProcess: () -> Unit,
     onSaveLastExcel: () -> Unit,
     onShareLastExcel: () -> Unit,
@@ -460,6 +462,36 @@ fun StudioScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
+                        OutlinedButton(
+                            onClick = onPreview,
+                            enabled = state.canStart,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("preview_button"),
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            if (state.isPreviewing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Memindai & Mencocokkan…",
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            } else {
+                                Icon(Icons.Outlined.Visibility, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Pratinjau / Preview Dulu",
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
                         Button(
                             onClick = onStartProcess,
                             enabled = state.canStart,

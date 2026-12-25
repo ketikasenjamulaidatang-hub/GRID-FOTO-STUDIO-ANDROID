@@ -22,6 +22,7 @@ import com.example.model.IdMode
 import com.example.model.LogEntry
 import com.example.model.LogLevel
 import com.example.model.MatchMode
+import com.example.model.PreviewResult
 import com.example.model.ProcessingConfig
 import com.example.model.ProcessingResult
 import com.example.model.SheetConfig
@@ -54,6 +55,9 @@ data class StudioUiState(
     val isLoadingWorkbook: Boolean = false,
     val isLoadingZip: Boolean = false,
     val isRunning: Boolean = false,
+    val isPreviewing: Boolean = false,
+    val previewResult: PreviewResult? = null,
+    val showPreviewDialog: Boolean = false,
     val progress: Float = 0f,
     val statusText: String = "Siap — rumus Excel (=...) tetap utuh & aman.",
     val logs: List<LogEntry> = listOf(
@@ -76,7 +80,7 @@ data class StudioUiState(
     val testcomCount: Int get() = sheetConfigs.count { it.isTestcom }
     val hasPhotoSource: Boolean get() = fotoTreeUri != null || fotoZipPath != null
     val canStart: Boolean
-        get() = !isRunning && !isLoadingWorkbook && !isLoadingZip &&
+        get() = !isRunning && !isPreviewing && !isLoadingWorkbook && !isLoadingZip &&
             excelTempPath != null &&
             hasPhotoSource &&
             activeSheetCount > 0
@@ -118,6 +122,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun dismissResultDialog() {
         _uiState.update { it.copy(showResultDialog = false) }
+    }
+
+    fun dismissPreviewDialog() {
+        _uiState.update { it.copy(showPreviewDialog = false) }
+    }
+
+    fun proceedFromPreviewToProcess() {
+        _uiState.update { it.copy(showPreviewDialog = false) }
+        startProcessing()
     }
 
     fun onExcelPicked(uri: Uri) {
@@ -365,9 +378,71 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(logs = emptyList()) }
     }
 
+    fun runPreview() {
+        val state = _uiState.value
+        if (state.isRunning || state.isPreviewing) return
+        val excelPath = state.excelTempPath
+        val treeUri = state.fotoTreeUri
+        val zipPath = state.fotoZipPath
+        if (excelPath == null) {
+            _uiState.update { it.copy(snackbarMessage = "Pilih file template Excel (.xlsx) terlebih dahulu.") }
+            return
+        }
+        if (treeUri == null && zipPath == null) {
+            _uiState.update { it.copy(snackbarMessage = "Pilih folder induk foto atau ZIP foto terlebih dahulu.") }
+            return
+        }
+        if (state.activeSheetCount == 0) {
+            _uiState.update { it.copy(snackbarMessage = "Aktifkan minimal 1 sheet untuk dipratinjau.") }
+            return
+        }
+        if (state.config.idMode == IdMode.MANUAL && MatchingEngine.parseManualIds(state.config.manualIdsRaw).isEmpty()) {
+            _uiState.update { it.copy(snackbarMessage = "Masukkan minimal 1 ID untuk mode Manual.") }
+            return
+        }
+
+        _uiState.update { it.copy(isPreviewing = true, statusText = "Menyiapkan pratinjau pencocokan foto…") }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    StudioProcessingRunner.preview(
+                        context = app,
+                        excelTempFile = File(excelPath),
+                        fotoTreeUri = treeUri,
+                        fotoZipFile = zipPath?.let { File(it) },
+                        fotoRootLabel = state.fotoFolderName ?: "root",
+                        sheetConfigs = state.sheetConfigs,
+                        profiles = state.profiles,
+                        config = state.config,
+                        onLog = { level, msg -> appendLog(level, msg) },
+                    )
+                }
+            }
+            result.onSuccess { preview ->
+                _uiState.update {
+                    it.copy(
+                        isPreviewing = false,
+                        previewResult = preview,
+                        showPreviewDialog = true,
+                        statusText = "Pratinjau: ${preview.okCount} siap masuk • ${preview.missingCount} missing • ${preview.totalPhotos} foto indeks",
+                    )
+                }
+            }.onFailure { exc ->
+                appendLog(LogLevel.ERROR, "[GAGAL PREVIEW] ${exc.message ?: exc.javaClass.simpleName}")
+                _uiState.update {
+                    it.copy(
+                        isPreviewing = false,
+                        statusText = "Gagal pratinjau: ${exc.message}",
+                        snackbarMessage = "Gagal pratinjau: ${exc.message}",
+                    )
+                }
+            }
+        }
+    }
+
     fun startProcessing() {
         val state = _uiState.value
-        if (state.isRunning) return
+        if (state.isRunning || state.isPreviewing) return
         val excelPath = state.excelTempPath
         val excelName = state.excelDisplayName
         val treeUri = state.fotoTreeUri

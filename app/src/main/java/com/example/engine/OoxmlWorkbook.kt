@@ -143,6 +143,7 @@ object OoxmlWorkbookReader {
             parser.setInput(stream, "UTF-8")
             var event = parser.eventType
             var inSi = false
+            var inRPh = false
             var inT = false
             val sb = StringBuilder()
             while (event != XmlPullParser.END_DOCUMENT) {
@@ -150,15 +151,19 @@ object OoxmlWorkbookReader {
                     XmlPullParser.START_TAG -> when (localName(parser.name)) {
                         "si" -> {
                             inSi = true
+                            inRPh = false
                             sb.setLength(0)
                         }
-                        "t" -> if (inSi) inT = true
+                        "rPh" -> if (inSi) inRPh = true
+                        "t" -> if (inSi && !inRPh) inT = true
                     }
-                    XmlPullParser.TEXT -> if (inSi && inT) sb.append(parser.text)
+                    XmlPullParser.TEXT -> if (inSi && !inRPh && inT) sb.append(parser.text)
                     XmlPullParser.END_TAG -> when (localName(parser.name)) {
                         "t" -> inT = false
+                        "rPh" -> inRPh = false
                         "si" -> {
                             inSi = false
+                            inRPh = false
                             list.add(sb.toString())
                         }
                     }
@@ -286,7 +291,7 @@ object OoxmlWorkbookReader {
                                     "b" -> if (raw == "1") "TRUE" else "FALSE"
                                     "e" -> ""
                                     else -> raw
-                                }.trim()
+                                }.replace('\u00A0', ' ').replace("\u200B", "").replace("\uFEFF", "").trim()
                                 val cleanDisplay = if (display.startsWith("=")) "" else display
                                 if (cleanDisplay.isNotEmpty() || curIsFormula) {
                                     cells[ParsedWorksheet.packKey(curRow, curCol)] =

@@ -62,6 +62,7 @@ import com.example.ui.components.EditProfileDialog
 import com.example.ui.components.EditSheetMappingDialog
 import com.example.ui.components.FormulaShieldBadge
 import com.example.ui.components.GitHubRepoDialog
+import com.example.ui.components.PreviewDialog
 import com.example.ui.components.ResultSummaryDialog
 import com.example.ui.screens.LogsAndProfilesScreen
 import com.example.ui.screens.SheetsScreen
@@ -345,6 +346,7 @@ private fun FotoTiangStudioApp(viewModel: StudioViewModel) {
                                 onAutoRotateChange = viewModel::updateAutoRotate,
                                 onExportCsvChange = viewModel::updateExportCsv,
                                 onManualIdsChange = viewModel::updateManualIds,
+                                onPreview = viewModel::runPreview,
                                 onStartProcess = viewModel::startProcessing,
                                 onSaveLastExcel = {
                                     val name = state.lastResult?.outputExcelName ?: "output_v3.xlsx"
@@ -414,6 +416,15 @@ private fun FotoTiangStudioApp(viewModel: StudioViewModel) {
                 showAddProfileDialog = false
                 editingProfile = null
             },
+        )
+    }
+
+    if (state.showPreviewDialog && state.previewResult != null) {
+        PreviewDialog(
+            preview = state.previewResult!!,
+            onDismiss = viewModel::dismissPreviewDialog,
+            onProceed = viewModel::proceedFromPreviewToProcess,
+            onOpenSheetsTab = { viewModel.selectTab(StudioTab.SHEETS) },
         )
     }
 

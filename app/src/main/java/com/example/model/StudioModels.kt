@@ -144,6 +144,29 @@ data class ProcessingResult(
     val formulasIntact: Boolean get() = formulasBefore == formulasAfter
 }
 
+data class PreviewItem(
+    val sheet: String,
+    val row: Int,
+    val col: String,
+    val code: String,
+    val portOrCategory: String,
+    val status: AuditStatus,
+    val matchedPath: String?,
+    val matchedUri: Uri?,
+)
+
+data class PreviewResult(
+    val totalPhotos: Int,
+    val totalTargets: Int,
+    val okCount: Int,
+    val missingCount: Int,
+    val formulasCount: Int,
+    val items: List<PreviewItem>,
+    val sampleExcelTargets: List<String>,
+    val samplePhotoPaths: List<String>,
+    val warnings: List<String>,
+)
+
 object DefaultAssetProfiles {
     val SUPPORTED_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "heic", "heif", "jfif", "bmp")
     const val DEFAULT_PAD_PX = 2

@@ -109,4 +109,83 @@ class MatchingEngineTest {
         assertFalse(com.example.engine.GitHubReleaseChecker.isVersionNewer("v1.0.0", "1.0"))
         assertFalse(com.example.engine.GitHubReleaseChecker.isVersionNewer("v0.9.9", "1.0"))
     }
+
+    @Test
+    fun ooxmlReaderAndPatcher_cleansTextAddsXmlnsRAndPreservesFormulas() {
+        val tmpDir = java.nio.file.Files.createTempDirectory("ft_test").toFile()
+        try {
+            val src = java.io.File(tmpDir, "src.xlsx")
+            val out = java.io.File(tmpDir, "out.xlsx")
+            java.util.zip.ZipOutputStream(java.io.FileOutputStream(src)).use { zos ->
+                fun put(name: String, xml: String) {
+                    zos.putNextEntry(java.util.zip.ZipEntry(name))
+                    zos.write(xml.toByteArray(Charsets.UTF_8))
+                    zos.closeEntry()
+                }
+                put(
+                    "[Content_Types].xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>""",
+                )
+                put(
+                    "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="OPM ODP" sheetId="1" r:id="rId1"/></sheets></workbook>""",
+                )
+                put(
+                    "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""",
+                )
+                put(
+                    "xl/sharedStrings.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>ODP_01</t><rPh><t>IGNORED</t></rPh></si></sst>""",
+                )
+                // Deliberately omit xmlns:r on <worksheet> and include NBSP/ZWSP in inlineStr + a formula cell
+                put(
+                    "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="inlineStr"><is><t>&#x00A0;PORT&#x200B; 1&#xFEFF;</t></is></c><c r="C1"><f>SUM(1,2)</f><v>3</v></c></row></sheetData></worksheet>""",
+                )
+            }
+
+            java.util.zip.ZipFile(src).use { zip ->
+                val entries = com.example.engine.OoxmlWorkbookReader.readSheetEntries(zip)
+                val sst = com.example.engine.OoxmlWorkbookReader.readSharedStrings(zip)
+                assertEquals(listOf("ODP_01"), sst)
+                val ws = com.example.engine.OoxmlWorkbookReader.parseWorksheet(zip, entries.first(), sst)
+                assertEquals("ODP_01", ws.getDisplayValue(1, 1))
+                assertEquals("PORT 1", ws.getDisplayValue(1, 2))
+                assertEquals(1, ws.formulaCount)
+
+                val anchor = com.example.model.TwoCellAnchorData(
+                    from = com.example.model.AnchorMarkerData(0, 0L, 1, 0L),
+                    to = com.example.model.AnchorMarkerData(1, 0L, 2, 0L),
+                )
+                val patch = com.example.engine.SheetPatch(
+                    sheetEntry = entries.first(),
+                    existingDrawingRelId = null,
+                    inserts = listOf(
+                        com.example.engine.PendingImageInsert(
+                            mediaZipPath = "xl/media/test.jpg",
+                            jpegBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte()),
+                            row0 = 1,
+                            col0 = 0,
+                            anchor = anchor,
+                            imageName = "ODP_01",
+                        ),
+                    ),
+                    manualCells = emptyList(),
+                )
+                val (before, after) = com.example.engine.OoxmlPatcher.writePatchedWorkbook(src, out, listOf(patch))
+                assertEquals(1, before)
+                assertEquals(1, after)
+            }
+
+            java.util.zip.ZipFile(out).use { zip ->
+                val patchedSheet = zip.getInputStream(zip.getEntry("xl/worksheets/sheet1.xml")).readBytes().toString(Charsets.UTF_8)
+                assertTrue(patchedSheet.contains("""xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""""))
+                assertTrue(patchedSheet.contains("<drawing r:id="))
+                assertTrue(patchedSheet.contains("<f>SUM(1,2)</f>"))
+            }
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
 }

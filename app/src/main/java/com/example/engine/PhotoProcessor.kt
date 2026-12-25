@@ -29,71 +29,102 @@ data class CompressedImageResult(
  */
 object PhotoProcessor {
 
-    private val PROJECTION = arrayOf(
+    private val PROJECTION_FULL = arrayOf(
         DocumentsContract.Document.COLUMN_DOCUMENT_ID,
         DocumentsContract.Document.COLUMN_DISPLAY_NAME,
         DocumentsContract.Document.COLUMN_MIME_TYPE,
         DocumentsContract.Document.COLUMN_LAST_MODIFIED,
     )
 
+    private val PROJECTION_MIN = arrayOf(
+        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+        DocumentsContract.Document.COLUMN_MIME_TYPE,
+    )
+
     fun indexPhotosFromTree(
         context: Context,
         treeUri: Uri,
         rootLabel: String,
+        onWarning: ((String) -> Unit)? = null,
     ): List<IndexedPhoto> {
         val photos = mutableListOf<IndexedPhoto>()
-        val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val rootDocId = try {
+            DocumentsContract.getTreeDocumentId(treeUri)
+        } catch (exc: Exception) {
+            onWarning?.invoke("[WARN] Gagal membaca ID folder SAF: ${exc.message}")
+            return photos
+        }
         val queue = ArrayDeque<Pair<String, String>>()
         queue.addLast(rootDocId to "")
 
         val visited = HashSet<String>()
+        var queryErrors = 0
         while (queue.isNotEmpty()) {
             val (parentDocId, relPrefix) = queue.removeFirst()
             if (!visited.add(parentDocId)) continue
             val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
-            try {
-                context.contentResolver.query(childrenUri, PROJECTION, null, null, null)?.use { cursor ->
-                    val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                    val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                    val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
-                    val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
-                    while (cursor.moveToNext()) {
-                        val docId = if (idIdx >= 0) cursor.getString(idIdx) ?: continue else continue
-                        val name = if (nameIdx >= 0) cursor.getString(nameIdx) ?: continue else continue
-                        val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
-                        val mtime = if (modIdx >= 0 && !cursor.isNull(modIdx)) cursor.getLong(modIdx) else 0L
-
-                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                            val nextRel = if (relPrefix.isEmpty()) name else "$relPrefix/$name"
-                            queue.addLast(docId to nextRel)
-                        } else {
-                            val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
-                            if (ext !in DefaultAssetProfiles.SUPPORTED_EXTENSIONS) continue
-                            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                            val stem = name.substringBeforeLast('.', name)
-                            val parentRel = if (relPrefix.isEmpty()) rootLabel.ifBlank { "root" } else relPrefix
-                            val parentLower = parentRel.lowercase(Locale.ROOT)
-                            val segs = parentRel.split("/").filter { it.isNotEmpty() }
-                            photos.add(
-                                IndexedPhoto(
-                                    uri = docUri,
-                                    name = name,
-                                    stem = stem,
-                                    stemLower = stem.lowercase(Locale.ROOT),
-                                    parentRel = parentRel,
-                                    parentLower = parentLower,
-                                    parentSegsLower = segs.map { it.lowercase(Locale.ROOT) },
-                                    parentSegsNorm = segs.map { MatchingEngine.normId(it) },
-                                    lastModified = mtime,
-                                    uniqueKey = docUri.toString(),
-                                ),
-                            )
-                        }
+            val cursor = try {
+                context.contentResolver.query(childrenUri, PROJECTION_FULL, null, null, null)
+            } catch (_: Exception) {
+                try {
+                    context.contentResolver.query(childrenUri, PROJECTION_MIN, null, null, null)
+                } catch (_: Exception) {
+                    try {
+                        context.contentResolver.query(childrenUri, null, null, null, null)
+                    } catch (exc: Exception) {
+                        queryErrors++
+                        onWarning?.invoke("[WARN] Gagal baca subfolder '${relPrefix.ifEmpty { rootLabel }}': ${exc.message}")
+                        null
                     }
                 }
-            } catch (_: Exception) {
-                // Continue indexing sibling folders if one subfolder fails
             }
+            if (cursor == null) continue
+            cursor.use { c ->
+                val idIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                val modIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                while (c.moveToNext()) {
+                    val docId = if (idIdx >= 0 && !c.isNull(idIdx)) c.getString(idIdx) ?: continue else continue
+                    val name = if (nameIdx >= 0 && !c.isNull(nameIdx)) c.getString(nameIdx) ?: continue else continue
+                    val mime = if (mimeIdx >= 0 && !c.isNull(mimeIdx)) c.getString(mimeIdx).orEmpty() else ""
+                    val mtime = if (modIdx >= 0 && !c.isNull(modIdx)) c.getLong(modIdx) else 0L
+
+                    val isDir = mime == DocumentsContract.Document.MIME_TYPE_DIR ||
+                        mime.equals("vnd.android.document/directory", ignoreCase = true)
+                    if (isDir) {
+                        val nextRel = if (relPrefix.isEmpty()) name else "$relPrefix/$name"
+                        queue.addLast(docId to nextRel)
+                    } else {
+                        val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                        val isImageByMime = mime.startsWith("image/", ignoreCase = true)
+                        if (ext !in DefaultAssetProfiles.SUPPORTED_EXTENSIONS && !isImageByMime) continue
+                        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                        val stem = name.substringBeforeLast('.', name)
+                        val parentRel = if (relPrefix.isEmpty()) rootLabel.ifBlank { "root" } else relPrefix
+                        val parentLower = parentRel.lowercase(Locale.ROOT)
+                        val segs = parentRel.split("/").filter { it.isNotEmpty() }
+                        photos.add(
+                            IndexedPhoto(
+                                uri = docUri,
+                                name = name,
+                                stem = stem,
+                                stemLower = stem.lowercase(Locale.ROOT),
+                                parentRel = parentRel,
+                                parentLower = parentLower,
+                                parentSegsLower = segs.map { it.lowercase(Locale.ROOT) },
+                                parentSegsNorm = segs.map { MatchingEngine.normId(it) },
+                                lastModified = mtime,
+                                uniqueKey = docUri.toString(),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        if (photos.isEmpty() && queryErrors > 0) {
+            onWarning?.invoke("[WARN] $queryErrors subfolder tidak dapat diakses. Coba kompres folder foto menjadi .zip lalu pilih lewat tombol ZIP.")
         }
         return photos
     }

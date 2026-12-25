@@ -259,18 +259,31 @@ object OoxmlPatcher {
 
     private fun insertDrawingTag(sheetXml: String, relId: String): String {
         if (sheetXml.contains("<drawing ") || sheetXml.contains("<drawing>")) return sheetXml
+        var xml = sheetXml
+        val wsIdx = xml.indexOf("<worksheet")
+        if (wsIdx >= 0) {
+            val wsEnd = xml.indexOf(">", wsIdx)
+            if (wsEnd > wsIdx) {
+                val openTag = xml.substring(wsIdx, wsEnd)
+                if (!openTag.contains("xmlns:r=") && !openTag.endsWith("/")) {
+                    xml = xml.substring(0, wsEnd) +
+                        """ xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"""" +
+                        xml.substring(wsEnd)
+                }
+            }
+        }
         val tag = """<drawing r:id="$relId"/>"""
         val orderedAfter = listOf(
             "<legacyDrawing", "<legacyDrawingHF", "<drawingHF", "<picture",
             "<oleObjects", "<controls", "<webPublishItems", "<tableParts", "<extLst", "</worksheet>",
         )
         for (marker in orderedAfter) {
-            val idx = sheetXml.indexOf(marker)
+            val idx = xml.indexOf(marker)
             if (idx >= 0) {
-                return sheetXml.substring(0, idx) + tag + sheetXml.substring(idx)
+                return xml.substring(0, idx) + tag + xml.substring(idx)
             }
         }
-        return sheetXml
+        return xml
     }
 
     private fun insertManualCellsSafely(sheetXml: String, inserts: List<ManualCellInsert>): String {
