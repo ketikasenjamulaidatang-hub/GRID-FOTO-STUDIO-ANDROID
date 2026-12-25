@@ -1,0 +1,41 @@
+<resources>
+    <string name="app_name">Foto Tiang Studio</string>
+    <string name="app_subtitle">Template Berumus Aman • Pas Sel &amp; Kode Header</string>
+    <string name="nav_studio">Studio</string>
+    <string name="nav_sheets">Sheet</string>
+    <string name="nav_logs">Log &amp; Profil</string>
+    <string name="banner_title">Foto Tiang Studio</string>
+    <string name="banner_badge">Rumus Aman v3.4</string>
+    <string name="banner_desc">Input foto Tiang, ODC, ODP &amp; Port pas sel Excel tanpa merusak rumus (=...)</string>
+    <string name="section_files">1. File Template &amp; Folder Foto</string>
+    <string name="section_sheets">2. Ringkasan Sheet &amp; Rumus</string>
+    <string name="section_config">3. Mode Pencocokan &amp; Kompresi</string>
+    <string name="section_manual">4. Daftar ID Manual</string>
+    <string name="pick_excel">Pilih Excel (.xlsx)</string>
+    <string name="pick_folder">Pilih Folder Foto</string>
+    <string name="change_file">Ganti</string>
+    <string name="load_json">Muat JSON</string>
+    <string name="save_json">Simpan JSON</string>
+    <string name="process_start">Proses Input Foto (Rumus Aman)</string>
+    <string name="processing_label">Memproses…</string>
+    <string name="save_excel_output">Simpan Excel</string>
+    <string name="save_csv_audit">Simpan CSV</string>
+    <string name="share_output">Bagikan</string>
+    <string name="edit_sheet_mapping">Edit Pemetaan Sheet</string>
+    <string name="empty_sheets_title">Belum Ada Template Excel</string>
+    <string name="empty_sheets_desc">Pilih file .xlsx berumus untuk mendeteksi sheet, jumlah rumus aktif, dan pemetaan kolom otomatis.</string>
+    <string name="empty_logs_title">Siap Memproses</string>
+    <string name="empty_logs_desc">Log proses dan verifikasi rumus akan muncul di sini saat template dimuat atau dijalankan.</string>
+    <string name="cd_banner_art">Ilustrasi jaringan tiang fiber optik dan sel Excel</string>
+    <string name="cd_empty_excel">Ilustrasi workbook Excel dan foto terverifikasi</string>
+    <string name="cd_formula_shield">Ikon perlindungan rumus Excel</string>
+    <string name="cd_copy_log">Salin log</string>
+    <string name="cd_clear_log">Bersihkan log</string>
+    <string name="cd_import_json">Muat profil JSON</string>
+    <string name="cd_export_json">Simpan profil JSON</string>
+    <string name="cd_edit_sheet">Edit pemetaan sheet</string>
+    <string name="cd_edit_profile">Edit profil aset</string>
+    <string name="cd_delete_profile">Hapus profil aset</string>
+    <string name="cd_add_profile">Tambah profil aset</string>
+    <string name="cd_close">Tutup</string>
+</resources>

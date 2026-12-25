@@ -1,0 +1,311 @@
+package com.example.engine
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
+import android.net.Uri
+import android.provider.DocumentsContract
+import com.example.model.DefaultAssetProfiles
+import com.example.model.FitMode
+import com.example.model.IndexedPhoto
+import java.io.ByteArrayOutputStream
+import java.util.Locale
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+data class CompressedImageResult(
+    val jpegBytes: ByteArray,
+    val displayW: Int,
+    val displayH: Int,
+)
+
+/**
+ * Pengindeks folder foto rekursif berbasis SAF (DocumentsContract — zero storage permission)
+ * dan kompresor JPEG adaptif (EXIF auto-rotate, FIT/FILL/STRETCH, target Max KB).
+ */
+object PhotoProcessor {
+
+    private val PROJECTION = arrayOf(
+        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+        DocumentsContract.Document.COLUMN_MIME_TYPE,
+        DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+    )
+
+    fun indexPhotosFromTree(
+        context: Context,
+        treeUri: Uri,
+        rootLabel: String,
+    ): List<IndexedPhoto> {
+        val photos = mutableListOf<IndexedPhoto>()
+        val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val queue = ArrayDeque<Pair<String, String>>()
+        queue.addLast(rootDocId to "")
+
+        val visited = HashSet<String>()
+        while (queue.isNotEmpty()) {
+            val (parentDocId, relPrefix) = queue.removeFirst()
+            if (!visited.add(parentDocId)) continue
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+            try {
+                context.contentResolver.query(childrenUri, PROJECTION, null, null, null)?.use { cursor ->
+                    val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                    while (cursor.moveToNext()) {
+                        val docId = if (idIdx >= 0) cursor.getString(idIdx) ?: continue else continue
+                        val name = if (nameIdx >= 0) cursor.getString(nameIdx) ?: continue else continue
+                        val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+                        val mtime = if (modIdx >= 0 && !cursor.isNull(modIdx)) cursor.getLong(modIdx) else 0L
+
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            val nextRel = if (relPrefix.isEmpty()) name else "$relPrefix/$name"
+                            queue.addLast(docId to nextRel)
+                        } else {
+                            val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                            if (ext !in DefaultAssetProfiles.SUPPORTED_EXTENSIONS) continue
+                            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                            val stem = name.substringBeforeLast('.', name)
+                            val parentRel = if (relPrefix.isEmpty()) rootLabel.ifBlank { "root" } else relPrefix
+                            val parentLower = parentRel.lowercase(Locale.ROOT)
+                            val segs = parentRel.split("/").filter { it.isNotEmpty() }
+                            photos.add(
+                                IndexedPhoto(
+                                    uri = docUri,
+                                    name = name,
+                                    stem = stem,
+                                    stemLower = stem.lowercase(Locale.ROOT),
+                                    parentRel = parentRel,
+                                    parentLower = parentLower,
+                                    parentSegsLower = segs.map { it.lowercase(Locale.ROOT) },
+                                    parentSegsNorm = segs.map { MatchingEngine.normId(it) },
+                                    lastModified = mtime,
+                                    uniqueKey = docUri.toString(),
+                                ),
+                            )
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Continue indexing sibling folders if one subfolder fails
+            }
+        }
+        return photos
+    }
+
+    /**
+     * Ekstrak & indeks foto dari arsip .zip (cocok untuk folder foto yang diunduh/dipilih langsung dari Google Drive).
+     * Dilengkapi proteksi zip-slip agar entry tidak bisa keluar dari direktori cache.
+     */
+    fun indexPhotosFromZip(
+        zipFile: java.io.File,
+        extractDir: java.io.File,
+        rootLabel: String,
+    ): List<IndexedPhoto> {
+        if (extractDir.exists()) extractDir.deleteRecursively()
+        extractDir.mkdirs()
+        val canonicalRoot = extractDir.canonicalPath + java.io.File.separator
+        val photos = mutableListOf<IndexedPhoto>()
+
+        java.util.zip.ZipInputStream(zipFile.inputStream().buffered()).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                if (!entry.isDirectory) {
+                    val normName = entry.name.replace('\\', '/')
+                    if (!normName.startsWith("__MACOSX/")) {
+                        val fileName = normName.substringAfterLast('/')
+                        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                        if (ext in DefaultAssetProfiles.SUPPORTED_EXTENSIONS && fileName.isNotEmpty()) {
+                            val outFile = java.io.File(extractDir, normName)
+                            if (outFile.canonicalPath.startsWith(canonicalRoot)) {
+                                outFile.parentFile?.mkdirs()
+                                outFile.outputStream().use { out -> zis.copyTo(out) }
+                                val stem = fileName.substringBeforeLast('.', fileName)
+                                val rawParent = normName.substringBeforeLast('/', "")
+                                val parentRel = if (rawParent.isEmpty()) rootLabel.ifBlank { "zip" } else rawParent
+                                val parentLower = parentRel.lowercase(Locale.ROOT)
+                                val segs = parentRel.split("/").filter { it.isNotEmpty() }
+                                photos.add(
+                                    IndexedPhoto(
+                                        uri = Uri.fromFile(outFile),
+                                        name = fileName,
+                                        stem = stem,
+                                        stemLower = stem.lowercase(Locale.ROOT),
+                                        parentRel = parentRel,
+                                        parentLower = parentLower,
+                                        parentSegsLower = segs.map { it.lowercase(Locale.ROOT) },
+                                        parentSegsNorm = segs.map { MatchingEngine.normId(it) },
+                                        lastModified = entry.time.coerceAtLeast(0L),
+                                        uniqueKey = outFile.absolutePath,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+        return photos
+    }
+
+    fun compressToJpeg(
+        context: Context,
+        imageUri: Uri,
+        boxW: Int,
+        boxH: Int,
+        fitMode: FitMode,
+        quality: Int,
+        maxBytes: Int,
+        autoRotateExif: Boolean,
+    ): CompressedImageResult {
+        val orientation = if (autoRotateExif) readExifOrientation(context, imageUri) else ExifInterface.ORIENTATION_NORMAL
+        val safeW = max(1, boxW)
+        val safeH = max(1, boxH)
+
+        // Read bounds first to compute safe inSampleSize (prevents OOM on high-MP photos)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(imageUri)?.use { input ->
+            BitmapFactory.decodeStream(input, null, bounds)
+        } ?: throw IllegalStateException("Tidak dapat membuka file foto.")
+
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            throw IllegalStateException("Format gambar tidak didukung oleh perangkat.")
+        }
+
+        val targetMaxDim = max(safeW, safeH) * 2
+        val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, max(640, targetMaxDim))
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = context.contentResolver.openInputStream(imageUri)?.use { input ->
+            BitmapFactory.decodeStream(input, null, decodeOpts)
+        } ?: throw IllegalStateException("Gagal mendekode gambar.")
+
+        val oriented = applyExifOrientation(decoded, orientation)
+        if (oriented !== decoded) decoded.recycle()
+
+        val srcW = oriented.width
+        val srcH = oriented.height
+
+        var working: Bitmap
+        val displayW: Int
+        val displayH: Int
+        when (fitMode) {
+            FitMode.STRETCH -> {
+                working = Bitmap.createScaledBitmap(oriented, safeW, safeH, true)
+                displayW = safeW
+                displayH = safeH
+            }
+            FitMode.FILL -> {
+                working = centerCropScaled(oriented, safeW, safeH)
+                displayW = safeW
+                displayH = safeH
+            }
+            FitMode.FIT -> {
+                val ratio = min(safeW.toDouble() / srcW.toDouble(), safeH.toDouble() / srcH.toDouble())
+                displayW = max(1, (srcW * ratio).roundToInt())
+                displayH = max(1, (srcH * ratio).roundToInt())
+                working = Bitmap.createScaledBitmap(oriented, displayW, displayH, true)
+            }
+        }
+        if (working !== oriented) oriented.recycle()
+
+        val startQ = quality.coerceIn(40, 95)
+        val minQ = 45
+        val targetMax = max(15_000, maxBytes)
+        var q = startQ
+        val bos = ByteArrayOutputStream()
+        var data: ByteArray
+        while (true) {
+            bos.reset()
+            working.compress(Bitmap.CompressFormat.JPEG, q, bos)
+            data = bos.toByteArray()
+            if (data.size <= targetMax) break
+            if (q > minQ) {
+                q = max(minQ, q - 6)
+                continue
+            }
+            if (working.width <= 12 && working.height <= 12) break
+            val scale = min(0.85, sqrt(targetMax.toDouble() / data.size.toDouble()) * 0.9)
+            val nextW = max(12, (working.width * scale).toInt())
+            val nextH = max(12, (working.height * scale).toInt())
+            if (nextW == working.width && nextH == working.height) break
+            val scaled = Bitmap.createScaledBitmap(working, nextW, nextH, true)
+            if (scaled !== working) working.recycle()
+            working = scaled
+            q = startQ
+        }
+        working.recycle()
+        return CompressedImageResult(data, displayW, displayH)
+    }
+
+    private fun computeInSampleSize(srcW: Int, srcH: Int, reqMax: Int): Int {
+        var inSample = 1
+        while ((srcW / inSample) > reqMax * 2 || (srcH / inSample) > reqMax * 2) {
+            inSample *= 2
+        }
+        return inSample
+    }
+
+    private fun readExifOrientation(context: Context, uri: Uri): Int = try {
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            ExifInterface(stream).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL,
+            )
+        } ?: ExifInterface.ORIENTATION_NORMAL
+    } catch (_: Exception) {
+        ExifInterface.ORIENTATION_NORMAL
+    }
+
+    private fun applyExifOrientation(src: Bitmap, orientation: Int): Bitmap {
+        val m = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> m.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> m.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> m.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> m.preScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> m.preScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                m.postRotate(90f); m.preScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                m.postRotate(270f); m.preScale(-1f, 1f)
+            }
+            else -> return src
+        }
+        return Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
+    }
+
+    private fun centerCropScaled(src: Bitmap, targetW: Int, targetH: Int): Bitmap {
+        val srcRatio = src.width.toFloat() / src.height.toFloat()
+        val dstRatio = targetW.toFloat() / targetH.toFloat()
+        val cropX: Int
+        val cropY: Int
+        val cropW: Int
+        val cropH: Int
+        if (srcRatio > dstRatio) {
+            cropH = src.height
+            cropW = max(1, (src.height * dstRatio).roundToInt())
+            cropX = max(0, (src.width - cropW) / 2)
+            cropY = 0
+        } else {
+            cropW = src.width
+            cropH = max(1, (src.width / dstRatio).roundToInt())
+            cropX = 0
+            cropY = max(0, (src.height - cropH) / 2)
+        }
+        val cropped = Bitmap.createBitmap(src, cropX, cropY, min(cropW, src.width - cropX), min(cropH, src.height - cropY))
+        val scaled = Bitmap.createScaledBitmap(cropped, targetW, targetH, true)
+        if (cropped !== src && cropped !== scaled) cropped.recycle()
+        return scaled
+    }
+}
