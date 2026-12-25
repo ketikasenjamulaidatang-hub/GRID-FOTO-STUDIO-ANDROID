@@ -391,8 +391,8 @@ object StudioProcessingRunner {
                                 )
                             } catch (exc: Exception) {
                                 totalErrors++
-                                auditRows.add(AuditRow(cfg.name, target.row, target.poleId, catKey, colLetter, AuditStatus.ERROR, exc.message.orEmpty()))
-                                onLog(LogLevel.ERROR, "[ERR] ${target.poleId}/$catKey: ${exc.message}")
+                                auditRows.add(AuditRow(cfg.name, target.row, target.poleId, slotTag ?: catKey, colLetter, AuditStatus.ERROR, exc.message.orEmpty()))
+                                onLog(LogLevel.ERROR, "[ERR] ${target.poleId}/${slotTag ?: catKey}: ${exc.message}")
                                 continue
                             }
                             val anchor = MatchingEngine.buildTwoCellAnchor(box, compressed.displayW, compressed.displayH, padPx, dpiScale, config.fitMode)

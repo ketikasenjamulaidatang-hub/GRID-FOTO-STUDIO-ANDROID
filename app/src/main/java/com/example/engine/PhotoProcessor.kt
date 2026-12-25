@@ -3,14 +3,21 @@ package com.example.engine
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
+import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import com.example.model.DefaultAssetProfiles
 import com.example.model.FitMode
 import com.example.model.IndexedPhoto
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.nio.ByteBuffer
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
@@ -156,7 +163,10 @@ object PhotoProcessor {
                             if (outFile.canonicalPath.startsWith(canonicalRoot)) {
                                 outFile.parentFile?.mkdirs()
                                 outFile.outputStream().use { out -> zis.copyTo(out) }
-                                val stem = fileName.substringBeforeLast('.', fileName)
+                                if (outFile.length() == 0L) {
+                                    outFile.delete()
+                                } else {
+                                    val stem = fileName.substringBeforeLast('.', fileName)
                                 val rawParent = normName.substringBeforeLast('/', "")
                                 val parentRel = if (rawParent.isEmpty()) rootLabel.ifBlank { "zip" } else rawParent
                                 val parentLower = parentRel.lowercase(Locale.ROOT)
@@ -174,7 +184,8 @@ object PhotoProcessor {
                                         lastModified = entry.time.coerceAtLeast(0L),
                                         uniqueKey = outFile.absolutePath,
                                     ),
-                                )
+                                    )
+                                }
                             }
                         }
                     }
@@ -196,31 +207,39 @@ object PhotoProcessor {
         maxBytes: Int,
         autoRotateExif: Boolean,
     ): CompressedImageResult {
-        val orientation = if (autoRotateExif) readExifOrientation(context, imageUri) else ExifInterface.ORIENTATION_NORMAL
+        val imageBytes = readImageBytes(context, imageUri)
+        if (imageBytes.isEmpty()) {
+            throw IllegalStateException("File foto kosong atau tidak terbaca (${imageUri.lastPathSegment ?: imageUri.scheme}).")
+        }
+
+        val orientation = if (autoRotateExif) readExifOrientation(imageBytes) else ExifInterface.ORIENTATION_NORMAL
         val safeW = max(1, boxW)
         val safeH = max(1, boxH)
 
-        // Read bounds first to compute safe inSampleSize (prevents OOM on high-MP photos)
+        // Read bounds first (NOTE: decodeByteArray returns null by contract when inJustDecodeBounds=true)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(imageUri)?.use { input ->
-            BitmapFactory.decodeStream(input, null, bounds)
-        } ?: throw IllegalStateException("Tidak dapat membuka file foto.")
+        BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, bounds)
 
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-            throw IllegalStateException("Format gambar tidak didukung oleh perangkat.")
+        val decoded: Bitmap
+        var alreadyOriented = false
+        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            val targetMaxDim = max(safeW, safeH) * 2
+            val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, max(640, targetMaxDim))
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            decoded = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, decodeOpts)
+                ?: decodeWithImageDecoder(imageBytes, max(640, targetMaxDim)).also { alreadyOriented = true }
+                ?: throw IllegalStateException("Gagal mendekode gambar.")
+        } else {
+            // Fallback for formats BitmapFactory bounds cannot parse (e.g. HEIC/HEIF/AVIF on API 28+)
+            decoded = decodeWithImageDecoder(imageBytes, max(640, max(safeW, safeH) * 2))?.also {
+                alreadyOriented = true
+            } ?: throw IllegalStateException("Format gambar tidak didukung oleh perangkat.")
         }
 
-        val targetMaxDim = max(safeW, safeH) * 2
-        val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, max(640, targetMaxDim))
-        val decodeOpts = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-        val decoded = context.contentResolver.openInputStream(imageUri)?.use { input ->
-            BitmapFactory.decodeStream(input, null, decodeOpts)
-        } ?: throw IllegalStateException("Gagal mendekode gambar.")
-
-        val oriented = applyExifOrientation(decoded, orientation)
+        val oriented = if (alreadyOriented) decoded else applyExifOrientation(decoded, orientation)
         if (oriented !== decoded) decoded.recycle()
 
         val srcW = oriented.width
@@ -286,13 +305,68 @@ object PhotoProcessor {
         return inSample
     }
 
-    private fun readExifOrientation(context: Context, uri: Uri): Int = try {
-        context.contentResolver.openInputStream(uri)?.use { stream ->
+    private fun readImageBytes(context: Context, uri: Uri): ByteArray {
+        if (uri.scheme == "file") {
+            val path = uri.path
+            if (!path.isNullOrEmpty()) {
+                val f = File(path)
+                if (f.exists() && f.canRead()) {
+                    return FileInputStream(f).use { it.readBytes() }
+                }
+            }
+        }
+
+        var lastError: Throwable? = null
+        try {
+            context.contentResolver.openInputStream(uri)?.use { return it.readBytes() }
+        } catch (exc: Exception) {
+            lastError = exc
+        }
+        try {
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                afd.createInputStream().use { return it.readBytes() }
+            }
+        } catch (exc: Exception) {
+            lastError = exc
+        }
+        try {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                ParcelFileDescriptor.AutoCloseInputStream(pfd).use { return it.readBytes() }
+            }
+        } catch (exc: Exception) {
+            lastError = exc
+        }
+
+        val detail = lastError?.message?.let { ": $it" }.orEmpty()
+        throw IllegalStateException("Tidak dapat membuka file foto (${uri.scheme ?: "unknown"})$detail")
+    }
+
+    private fun decodeWithImageDecoder(bytes: ByteArray, reqMaxDim: Int): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+        return try {
+            val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val w = info.size.width
+                val h = info.size.height
+                val largest = max(w, h)
+                if (largest > reqMaxDim * 2) {
+                    val scale = (reqMaxDim * 2).toFloat() / largest.toFloat()
+                    decoder.setTargetSize(max(1, (w * scale).roundToInt()), max(1, (h * scale).roundToInt()))
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun readExifOrientation(bytes: ByteArray): Int = try {
+        ByteArrayInputStream(bytes).use { stream ->
             ExifInterface(stream).getAttributeInt(
                 ExifInterface.TAG_ORIENTATION,
                 ExifInterface.ORIENTATION_NORMAL,
             )
-        } ?: ExifInterface.ORIENTATION_NORMAL
+        }
     } catch (_: Exception) {
         ExifInterface.ORIENTATION_NORMAL
     }

@@ -188,4 +188,34 @@ class MatchingEngineTest {
             tmpDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun compressToJpeg_decodesValidImageWithoutThrowing() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val tmpDir = java.nio.file.Files.createTempDirectory("ft_img_test").toFile()
+        try {
+            val imgFile = java.io.File(tmpDir, "sample.jpg")
+            val bmp = android.graphics.Bitmap.createBitmap(200, 120, android.graphics.Bitmap.Config.ARGB_8888)
+            java.io.FileOutputStream(imgFile).use { out ->
+                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out)
+            }
+            bmp.recycle()
+
+            val res = com.example.engine.PhotoProcessor.compressToJpeg(
+                context = context,
+                imageUri = Uri.fromFile(imgFile),
+                boxW = 100,
+                boxH = 80,
+                fitMode = com.example.model.FitMode.FIT,
+                quality = 75,
+                maxBytes = 90_000,
+                autoRotateExif = true,
+            )
+            assertTrue(res.jpegBytes.isNotEmpty())
+            assertTrue(res.displayW in 1..100)
+            assertTrue(res.displayH in 1..80)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
 }
