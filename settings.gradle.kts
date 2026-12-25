@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Foto Tiang Studio"
+rootProject.name = "Foto ODC-ODP OPM Test"
 
 include(":app")

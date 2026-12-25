@@ -1,10 +1,10 @@
 <resources>
-    <string name="app_name">Foto Tiang Studio</string>
+    <string name="app_name">Foto ODC/ODP OPM Test</string>
     <string name="app_subtitle">Template Berumus Aman • Pas Sel &amp; Kode Header</string>
     <string name="nav_studio">Studio</string>
     <string name="nav_sheets">Sheet</string>
     <string name="nav_logs">Log &amp; Profil</string>
-    <string name="banner_title">Foto Tiang Studio</string>
+    <string name="banner_title">Foto ODC/ODP OPM Test</string>
     <string name="banner_badge">Rumus Aman v3.4</string>
     <string name="banner_desc">Input foto Tiang, ODC, ODP &amp; Port pas sel Excel tanpa merusak rumus (=...)</string>
     <string name="section_files">1. File Template &amp; Folder Foto</string>

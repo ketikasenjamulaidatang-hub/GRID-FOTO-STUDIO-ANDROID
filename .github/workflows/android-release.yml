@@ -61,7 +61,7 @@ jobs:
             echo "APK not found!"
             exit 1
           fi
-          OUT_NAME="FotoTiangStudio-${TAG}.apk"
+          OUT_NAME="FotoODCODP-OPMTest-${TAG}.apk"
           cp "$APK_SRC" "$OUT_NAME"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "apk=$OUT_NAME" >> "$GITHUB_OUTPUT"
@@ -70,9 +70,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: "Foto Tiang Studio ${{ steps.meta.outputs.tag }}"
+          name: "Foto ODC/ODP OPM Test ${{ steps.meta.outputs.tag }}"
           body: |
-            Rilis otomatis terbaru untuk **Foto Tiang Studio**.
+            Rilis otomatis terbaru untuk **Foto ODC/ODP OPM Test**.
             - Commit: `${{ github.sha }}`
             - Pesan: ${{ github.event.head_commit.message || 'Build otomatis' }}
 

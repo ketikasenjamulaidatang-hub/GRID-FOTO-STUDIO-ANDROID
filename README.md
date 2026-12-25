@@ -1,4 +1,4 @@
-# Foto Tiang Studio (Android)
+# Foto ODC/ODP OPM Test (Android)
 
 Aplikasi Android untuk menyisipkan foto dokumentasi **Tiang (6m/7m/8m/9m), ODC, ODP, dan Port** ke template Excel (`.xlsx`) berumus dengan **perlindungan rumus ketat**, penyesuaian ukuran foto **pas sel (`TwoCellAnchor`)**, pemrosesan **multi-sheet**, profil aset **JSON**, dan ekspor **Audit CSV**.
 
@@ -33,7 +33,7 @@ Setiap kali ada `push` ke branch `main` atau tag versi baru (`v*`), workflow [`.
 
 ## Cara Menggunakan
 
-1. Buka **Foto Tiang Studio**.
+1. Buka **Foto ODC/ODP OPM Test**.
 2. Pilih **Template Excel (.xlsx)** dari perangkat atau tombol **Google Drive**.
 3. Pilih **Folder Induk Foto** (atau pilih file **ZIP Foto dari Google Drive**).
 4. Sesuaikan sheet aktif, mode pencocokan, dan kompresi jika diperlukan.

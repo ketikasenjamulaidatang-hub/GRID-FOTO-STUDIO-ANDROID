@@ -1,5 +1,5 @@
 {
-  "name": "Foto Tiang Studio",
+  "name": "Foto ODC/ODP OPM Test",
   "description": "Utility Android untuk menyisipkan foto Tiang, ODC, ODP, dan Port ke template Excel berumus dengan perlindungan rumus ketat, pas sel otomatis, multi-sheet, profil JSON, dan audit CSV.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
